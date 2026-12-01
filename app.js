@@ -18,10 +18,10 @@ const P = [
 ["Прага",1750,"k","Шоколадный бисквит с ромовой пропиткой (не алкогольной), шоколадный крем, абрикосовый джем, глазурь"],
 ["Медовик",1450,"k","Пропитанные медовые коржи, нежный сливочно-сметанный крем"],
 ["Графские развалины",1750,"k","Хрустящее безе, крем на сливочном масле и сгущённом молоке, чернослив и грецкий орех"],
-["Эстерхази (1,4 кг)",2650,"o","Классический рецепт: миндальные коржи, крем из сливочного масла и сгущённого молока, белый шоколад. 10-12 порций"],
+["Эстерхази",2650,"o","Классический рецепт: миндальные коржи, крем из сливочного масла и сгущённого молока, белый шоколад. 10-12 порций","1,4 кг"],
 ["Красный бархат с вишней",1700,"k","Коржи с какао, прослойка крем-чиз со сливками, вишня"],
 ["Чизкейк",1550,"k","Классический или шоколадный 1550 ₽/кг, черничный 1700 ₽/кг (укажите в комментарии)"],
-["Наполеон (1 кг)",1200,"o","Коржи из слоёного теста, прослойка из заварного крема со сливками"],
+["Наполеон",1200,"o","Коржи из слоёного теста, прослойка из заварного крема со сливками","1 кг"],
 ["Сметанник с брусникой и белым шоколадом",1700,"k","Ванильный бисквит, сливочно-сметанный крем, брусника, ганаш из белого шоколада"],
 ["Чёрный лес",1700,"k","Шоколадные бисквиты с вишнёвым сиропом, вишнёвое конфи, взбитые сливки"],
 ["Морковный торт",1700,"k","Слегка пряные бисквиты с морковью, изюмом и орехами, крем-чиз со сливками"]
@@ -34,7 +34,7 @@ let C = {};
 try { C = JSON.parse(localStorage.getItem("cart") || "{}"); } catch (e) {}
 
 function card(p, i) {
-  const note = p[2] == "k" ? "от 1 кг, шаг 500 г" : p[2] == "p" ? "от 6 шт." : "";
+  const note = p[2] == "k" ? "от 1 кг, шаг 500 г" : p[2] == "p" ? "от 6 шт." : p[4] ? "Вес: " + p[4] : "";
   return `<article class="card"><div class="ph"><img src="img/${i+1}.jpg" alt="${p[0]}" loading="lazy" onerror="this.remove()"></div>
   <h3>${p[0]}</h3><p>${p[3]}</p><b>${R(p[1])}${U[p[2]][0] ? " / " + U[p[2]][0] : ""}</b><small>${note}</small><div id="q${i}"></div></article>`;
 }
@@ -58,7 +58,7 @@ function draw() {
       : `<button onclick="chg(${i},1)">В корзину</button>`;
   });
   const ids = Object.keys(C);
-  $("#items").innerHTML = ids.map(i => `<div class="row"><span>${P[i][0]}<br><small>${C[i]} ${U[P[i][2]][1]}</small></span><b>${R(P[i][1] * C[i])}</b><button type="button" onclick="chg(${i},-1)">−</button><button type="button" onclick="chg(${i},1)">+</button></div>`).join("") || "<p>Корзина пуста</p>";
+  $("#items").innerHTML = ids.map(i => `<div class="row"><span>${P[i][0]}${P[i][4] ? " (" + P[i][4] + ")" : ""}<br><small>${C[i]} ${U[P[i][2]][1]}</small></span><b>${R(P[i][1] * C[i])}</b><button type="button" onclick="chg(${i},-1)">−</button><button type="button" onclick="chg(${i},1)">+</button></div>`).join("") || "<p>Корзина пуста</p>";
   $("#total").textContent = R(total());
   $("#cnt").textContent = ids.length;
 }
@@ -66,16 +66,44 @@ function draw() {
 $("#grid").innerHTML = P.map(card).join("");
 $("#dl").onchange = e => { $("#addr").hidden = e.target.value != "Доставка"; $("#addr").required = !$("#addr").hidden; };
 
+// Уменьшаем фото до ~1600 px, чтобы оно гарантированно проходило на сервер
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? ok(b) : no(), "image/jpeg", .85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(); };
+    img.src = url;
+  });
+}
+
 $("#f").onsubmit = async e => {
   e.preventDefault();
   const ids = Object.keys(C);
   if (!ids.length) return alert("Добавьте торты в корзину");
-  const d = Object.fromEntries(new FormData(e.target));
-  d.consent = !!d.consent;
-  d.items = ids.map(i => ({n: P[i][0], q: C[i] + " " + U[P[i][2]][1], s: P[i][1] * C[i]}));
-  d.total = total();
+  const fd = new FormData(e.target);
+  fd.set("consent", fd.get("consent") ? "1" : "");
+  fd.set("items", JSON.stringify(ids.map(i => ({n: P[i][0] + (P[i][4] ? " (" + P[i][4] + ")" : ""), q: C[i] + " " + U[P[i][2]][1], s: P[i][1] * C[i]}))));
+  fd.set("total", total());
+  fd.delete("photo");
+  const file = $("#photo").files[0];
+  if (file) {
+    try { fd.append("photo", await shrink(file), "decor.jpg"); }
+    catch (x) {
+      if (file.size > 4e6) return alert("Не удалось обработать фото. Попробуйте другое изображение (JPG или PNG).");
+      fd.append("photo", file);
+    }
+  }
+  const btn = e.target.querySelector(".btn");
+  btn.disabled = true;
   try {
-    const r = await fetch("order.php", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(d)});
+    const r = await fetch("order.php", {method: "POST", body: fd});
     if (!r.ok) throw 0;
     C = {}; try { localStorage.removeItem("cart"); } catch (x) {}
     e.target.reset(); draw(); $("#cart").close();
@@ -83,5 +111,6 @@ $("#f").onsubmit = async e => {
   } catch (x) {
     alert("Не удалось отправить заказ. Позвоните нам, пожалуйста.");
   }
+  btn.disabled = false;
 };
 draw();
